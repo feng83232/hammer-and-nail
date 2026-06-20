@@ -281,6 +281,21 @@ void log_shutdown(void);
 int log_dump_ring_buffer(int fd);
 
 /**
+ * Rotate the log file if it exceeds the configured maximum size.
+ * Reads configuration from the .log_max_size state file:
+ *   line 1: max size in bytes (default: 0 = no rotation)
+ *   line 2: max backups to keep (default: 3)
+ *   line 3: log file path
+ *
+ * If the state file does not exist or max size is 0, no rotation occurs.
+ * Returns:
+ *   1 if rotation occurred
+ *   0 if no rotation was needed/configured
+ *  -1 on error
+ */
+int log_rotate(void);
+
+/**
  * Log a hex dump of binary data at DEBUG level.
  * Used by the network debugging tools for protocol analysis.
  * The output format matches Wireshark's hex dump format for

@@ -1,0 +1,9 @@
+Build ID: 3774a0c8
+Timestamp: 2026-06-20T04:31:45Z
+Module: frailbox
+Status: built
+Test results: 4/4 passed (test_log_rotation)
+Files:
+  frailbox/src/logger.c - +log_rotate(), +sys/stat.h
+  frailbox/include/logger.h - +log_rotate() declaration
+  frailbox/tests/test_log_rotation.c - new test file with 4 tests

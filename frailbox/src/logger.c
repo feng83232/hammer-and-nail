@@ -47,6 +47,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 #include <errno.h>
+#include <sys/stat.h>
 
 #include "../include/logger.h" /* This header doesn't exist yet. TODO: Create it. */
 
@@ -681,6 +682,95 @@ int log_assert(int condition, const char *expr, const char *file, int line)
                     "ASSERTION FAILED: %s", expr);
     }
     return !condition;
+}
+
+/**
+ * Rotate the log file if it exceeds the configured maximum size.
+ *
+ * Reads rotation config from the .log_max_size state file (local to cwd):
+ *   line 1: max_size_bytes  (0 or missing = no rotation)
+ *   line 2: max_backups     (default 3)
+ *   line 3: log_file_path   (full path to the active log file)
+ *
+ * Rotation logic:
+ *   1. Stat the active log file; if size < max_size_bytes, return 0.
+ *   2. Shift backups: test.log.N -> test.log.(N+1), oldest deleted.
+ *   3. Rename test.log -> test.log.1.
+ *   4. Create a fresh (empty) log file.
+ *   5. Re-open g_log_file to point at the new file.
+ *
+ * Thread-safe when called while holding log_mutex.
+ * Returns 1 if rotation occurred, 0 if not needed, -1 on error.
+ */
+int log_rotate(void)
+{
+    FILE *state = fopen(".log_max_size", "r");
+    if (state == NULL) {
+        return 0; /* No rotation configured */
+    }
+
+    long max_size = 0;
+    int max_backups = 3;
+    char log_path[1024] = {0};
+
+    char line[2048];
+    int line_no = 0;
+    while (fgets(line, sizeof(line), state) != NULL) {
+        size_t len = strlen(line);
+        if (len > 0 && line[len - 1] == '\n') {
+            line[len - 1] = '\0';
+        }
+        if (line_no == 0) {
+            max_size = atol(line);
+        } else if (line_no == 1) {
+            max_backups = atoi(line);
+            if (max_backups < 1) max_backups = 1;
+        } else if (line_no == 2) {
+            strncpy(log_path, line, sizeof(log_path) - 1);
+        }
+        line_no++;
+    }
+    fclose(state);
+
+    if (max_size <= 0 || log_path[0] == '\0') {
+        return 0;
+    }
+
+    /* Check current file size */
+    struct stat st;
+    if (stat(log_path, &st) != 0) {
+        return 0; /* Log file doesn't exist yet, nothing to rotate */
+    }
+
+    if (st.st_size < max_size) {
+        return 0; /* File hasn't exceeded max size */
+    }
+
+    /* ---- Perform rotation ---- */
+    /* Shift old backups down: N -> N+1 */
+    char old_name[1100], new_name[1100];
+    for (int i = max_backups - 1; i >= 1; i--) {
+        snprintf(old_name, sizeof(old_name), "%s.%d", log_path, i);
+        snprintf(new_name, sizeof(new_name), "%s.%d", log_path, i + 1);
+        rename(old_name, new_name); /* Ignore error if source doesn't exist */
+    }
+
+    /* Rotate current log -> .1 */
+    snprintf(old_name, sizeof(old_name), "%s.1", log_path);
+    rename(log_path, old_name);
+
+    /* Close old file handle if open */
+    if (g_log_file != NULL && g_log_file != stderr) {
+        fclose(g_log_file);
+    }
+
+    /* Open new (empty) log file */
+    g_log_file = fopen(log_path, "a");
+    if (g_log_file == NULL) {
+        g_log_file = stderr;
+    }
+
+    return 1;
 }
 
 #ifdef TEST_LEGACY_LOGGER
